@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#04070d" />
+  <title>CYBER ATLAS 2000–2026 — 글로벌 대규모 해킹 공격 3D 아카이브</title>
+  <meta
+    name="description"
+    content="2000년부터 2026년까지 전 세계에서 발생한 대규모 사이버 공격을 고품질 3D 지구본 위에서 월별 배속 타임라인과 탄도 미사일 시각화로 탐색하는 인터랙티브 아카이브입니다."
+  />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23060a12'/%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%2394b8d8' stroke-width='1.5'/%3E%3Cpath d='M8 18 Q16 7 24 14' fill='none' stroke='%23ff453a' stroke-width='1.8' stroke-linecap='round'/%3E%3Ccircle cx='24' cy='14' r='2.2' fill='%23ff9f0a'/%3E%3C/svg%3E"
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+KR:wght@300;400;500;600&display=swap"
+    rel="stylesheet"
+  />
+  <script type="module" crossorigin src="./assets/index-BA4ZJnuX.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BfBUCJAW.css">
+</head>
+<body>
+  <div id="app">
+    <!-- Full-viewport 3D WebGL Canvas -->
+    <main id="scene-container" aria-label="3D 글로벌 사이버 공격 지도"></main>
+
+    <!-- 3D-to-2D Projected Minimal City Callouts -->
+    <div id="callout-layer" aria-hidden="true"></div>
+
+    <!-- Hover Tooltip for Persistent Globe Strike Beacons -->
+    <div id="beacon-tooltip" class="beacon-tooltip hidden" role="tooltip"></div>
+
+    <!-- Top-Left: Unboxed Editorial Clock & Era Readout -->
+    <header class="hud-topleft">
+      <div class="brand-kicker">CYBER ATLAS &middot; 2000&ndash;2026</div>
+      <h1 class="date-display" aria-live="polite">
+        <span id="hud-year" class="date-year">2000</span>
+        <span class="date-sep">.</span>
+        <span id="hud-month" class="date-month">01</span>
+      </h1>
+      <div class="era-row">
+        <span id="hud-era" class="era-label">인터넷 웜과 초기 DDoS의 시대</span>
+        <span class="era-divider"></span>
+        <span class="era-count">누적 <strong id="hud-count">0</strong>건</span>
+      </div>
+    </header>
+
+    <!-- Top-Right: Refined Camera Segmented Control & Utility Icons -->
+    <nav class="hud-topright" aria-label="시점 및 아카이브 제어">
+      <div class="segmented-control" role="radiogroup" aria-label="카메라 모드">
+        <button id="cam-auto" class="seg-btn active" data-mode="auto" type="button">자동 추적</button>
+        <button id="cam-free" class="seg-btn" data-mode="free" type="button">자유 시점</button>
+        <button id="cam-chase" class="seg-btn" data-mode="chase" type="button">미사일 추적</button>
+      </div>
+
+      <div class="utility-group">
+        <!-- Region Quick Focus Popover Trigger -->
+        <div class="popover-anchor">
+          <button id="btn-regions" class="icon-btn" type="button" title="지역 시점 이동" aria-label="지역 시점 이동" aria-expanded="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9.5"></circle>
+              <path d="M2.5 12h19"></path>
+              <path d="M12 2.5a14.5 14.5 0 0 1 0 19"></path>
+              <path d="M12 2.5a14.5 14.5 0 0 0 0 19"></path>
+            </svg>
+          </button>
+          <div id="popover-regions" class="popover-panel hidden" role="menu">
+            <div class="popover-title">지역 시점</div>
+            <div id="region-list" class="popover-list"></div>
+          </div>
+        </div>
+
+        <!-- Category Filter Popover Trigger -->
+        <div class="popover-anchor">
+          <button id="btn-filter" class="icon-btn" type="button" title="공격 유형 필터" aria-label="공격 유형 필터" aria-expanded="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="4" y1="7" x2="20" y2="7"></line>
+              <line x1="7" y1="12" x2="17" y2="12"></line>
+              <line x1="10" y1="17" x2="14" y2="17"></line>
+            </svg>
+          </button>
+          <div id="popover-filter" class="popover-panel hidden" role="menu">
+            <div class="popover-title">공격 유형 필터</div>
+            <div id="filter-list" class="popover-list"></div>
+          </div>
+        </div>
+
+        <!-- Archive Drawer Trigger -->
+        <button id="btn-archive" class="icon-btn" type="button" title="사건 아카이브 목록" aria-label="사건 아카이브 목록">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="6" x2="20" y2="6"></line>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <line x1="4" y1="18" x2="14" y2="18"></line>
+          </svg>
+        </button>
+
+        <!-- Procedural Web Audio SFX Toggle -->
+        <button id="btn-sound" class="icon-btn" type="button" title="효과음 켜기/끄기 (M)" aria-label="효과음 켜기/끄기" aria-pressed="false">
+          <svg id="icon-sound-off" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <line x1="22" y1="9" x2="16" y2="15"></line>
+            <line x1="16" y1="9" x2="22" y2="15"></line>
+          </svg>
+          <svg id="icon-sound-on" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.5 8.5a5 5 0 0 1 0 7"></path>
+            <path d="M18.8 5.8a9 9 0 0 1 0 12.4"></path>
+          </svg>
+        </button>
+      </div>
+    </nav>
+
+    <!-- Contextual Editorial Incident Briefing Card -->
+    <aside id="briefing-card" class="briefing-card hidden" aria-label="선택된 사건 브리핑">
+      <div class="briefing-header">
+        <div class="briefing-meta-left">
+          <span id="briefing-dot" class="cat-dot"></span>
+          <span id="briefing-category" class="briefing-cat-label"></span>
+          <span class="meta-dot">&middot;</span>
+          <span id="briefing-date" class="briefing-date"></span>
+        </div>
+        <button id="btn-close-briefing" class="close-btn" type="button" aria-label="브리핑 닫기">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <h2 id="briefing-title" class="briefing-title"></h2>
+
+      <div class="briefing-route">
+        <span id="briefing-origin" class="route-node"></span>
+        <svg class="route-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="5" y1="12" x2="19" y2="12"></line>
+          <polyline points="13 6 19 12 13 18"></polyline>
+        </svg>
+        <span id="briefing-targets" class="route-node route-target"></span>
+      </div>
+
+      <div class="briefing-specs">
+        <div class="spec-item">
+          <div class="spec-label">
+            공격 주체 <span id="briefing-attr" class="attr-note"></span>
+          </div>
+          <div id="briefing-actor" class="spec-value"></div>
+        </div>
+        <div class="spec-item">
+          <div class="spec-label">피해 규모</div>
+          <div id="briefing-impact" class="spec-value"></div>
+        </div>
+      </div>
+
+      <p id="briefing-summary" class="briefing-summary"></p>
+
+      <div class="briefing-actions">
+        <button id="btn-replay-chase" class="btn-primary" type="button">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="5 3 19 12 5 21 5 3"></polygon>
+          </svg>
+          미사일 재발사 &middot; 추적
+        </button>
+        <button id="btn-focus-event" class="btn-ghost" type="button">시점 이동</button>
+      </div>
+    </aside>
+
+    <!-- Slide-over Chronological Archive Drawer (hidden until toggled) -->
+    <aside id="archive-drawer" class="archive-drawer" aria-label="2000–2026 전체 사건 아카이브" aria-hidden="true">
+      <div class="drawer-header">
+        <div>
+          <div class="drawer-kicker">ARCHIVE INDEX</div>
+          <h2 class="drawer-title">2000&ndash;2026 주요 사건</h2>
+        </div>
+        <button id="btn-close-archive" class="close-btn" type="button" aria-label="아카이브 닫기">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="drawer-search-wrap">
+        <input
+          id="archive-search"
+          type="search"
+          class="drawer-search"
+          placeholder="사건명, 국가, 공격 조직, 연도 검색..."
+          autocomplete="off"
+        />
+      </div>
+      <div id="archive-list" class="drawer-list"></div>
+    </aside>
+
+    <!-- Bottom Centered Floating Precision Timeline Dock -->
+    <section class="timeline-dock" aria-label="월별 배속 타임라인 제어">
+      <div class="dock-controls">
+        <div class="dock-left">
+          <button id="btn-prev-event" class="step-btn" type="button" title="이전 사건 (←)" aria-label="이전 사건">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+          </button>
+
+          <button id="btn-play-pause" class="play-btn" type="button" title="재생 / 일시정지 (Space)" aria-label="재생 또는 일시정지">
+            <svg id="icon-pause" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+              <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+            </svg>
+            <svg id="icon-play" class="hidden" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="6 4 20 12 6 20 6 4"></polygon>
+            </svg>
+          </button>
+
+          <button id="btn-next-event" class="step-btn" type="button" title="다음 사건 (→)" aria-label="다음 사건">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="9 18 15 12 9 6"></polyline>
+            </svg>
+          </button>
+
+          <div class="speed-group" role="group" aria-label="배속 선택">
+            <button class="speed-btn" data-speed="0.5" type="button">0.5&times;</button>
+            <button class="speed-btn" data-speed="1" type="button">1&times;</button>
+            <button class="speed-btn active" data-speed="2" type="button">2&times;</button>
+            <button class="speed-btn" data-speed="4" type="button">4&times;</button>
+            <button class="speed-btn" data-speed="8" type="button">8&times;</button>
+            <button class="speed-btn" data-speed="16" type="button">16&times;</button>
+          </div>
+
+          <button id="btn-autoslow" class="toggle-chip active" type="button" title="대형 사건 발생 시 자동 감속">
+            <span class="chip-dot"></span>
+            <span>자동 감속</span>
+          </button>
+        </div>
+
+        <div id="dock-legend" class="dock-legend" aria-label="공격 유형 범례"></div>
+      </div>
+
+      <!-- Precision Histogram Scrubber (2000.01 - 2026.12) -->
+      <div class="scrubber-wrap">
+        <div id="scrubber-tooltip" class="scrubber-tooltip hidden"></div>
+        <div id="scrubber-track" class="scrubber-track" role="slider" aria-label="연도 및 월 탐색 슬라이더" aria-valuemin="0" aria-valuemax="323" aria-valuenow="0" tabindex="0">
+          <div id="scrubber-ticks" class="scrubber-ticks"></div>
+          <div id="scrubber-fill" class="scrubber-fill"></div>
+          <div id="scrubber-head" class="scrubber-head"></div>
+        </div>
+        <div class="scrubber-years">
+          <span>2000</span>
+          <span>2004</span>
+          <span>2008</span>
+          <span>2012</span>
+          <span>2016</span>
+          <span>2020</span>
+          <span>2024</span>
+          <span>2026</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Subtle interaction hint that fades away after first drag -->
+    <div id="orbit-hint" class="orbit-hint">드래그로 3D 회전 &middot; 스크롤로 줌 &middot; 핀 클릭으로 사건 분석</div>
+  </div>
+
+</body>
+</html>
