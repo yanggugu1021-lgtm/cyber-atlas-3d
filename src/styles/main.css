@@ -1086,51 +1086,92 @@ body,
 @media (max-width: 680px) {
   .hud-topleft {
     top: calc(14px + env(safe-area-inset-top, 0px));
-    left: 16px;
+    left: 14px;
+    max-width: 140px;
+  }
+  .brand-kicker {
+    font-size: 9px;
+    letter-spacing: 0.08em;
+    margin-bottom: 3px;
+    white-space: nowrap;
+  }
+  .date-display {
+    margin-bottom: 4px;
   }
   .date-year,
   .date-month {
-    font-size: 32px;
+    font-size: 28px;
   }
   .date-sep {
-    font-size: 24px;
+    font-size: 21px;
+  }
+  .era-label,
+  .era-divider {
+    display: none;
   }
   .era-row {
     font-size: 11px;
-    gap: 7px;
   }
   .hud-topright {
     top: calc(14px + env(safe-area-inset-top, 0px));
-    right: 14px;
+    right: 12px;
     flex-direction: column;
     align-items: flex-end;
-    gap: 7px;
+    gap: 6px;
   }
   .seg-btn {
-    padding: 5px 9px;
-    font-size: 11px;
+    padding: 5px 8px;
+    font-size: 10.5px;
   }
   .icon-btn {
-    width: 32px;
-    height: 32px;
+    width: 31px;
+    height: 31px;
   }
   .briefing-card {
-    right: 12px;
-    left: 12px;
+    right: 10px;
+    left: 10px;
     width: auto;
-    bottom: calc(122px + env(safe-area-inset-bottom, 0px));
-    padding: 13px 15px;
-    max-height: 38dvh;
-    overflow-y: auto;
+    bottom: calc(114px + env(safe-area-inset-bottom, 0px));
+    padding: 12px 14px;
+  }
+  .briefing-header {
+    margin-bottom: 6px;
   }
   .briefing-title {
-    font-size: 14.5px;
+    font-size: 14px;
+    line-height: 1.32;
+    margin-bottom: 6px;
+  }
+  .briefing-route {
+    font-size: 11px;
+    padding-bottom: 8px;
     margin-bottom: 8px;
   }
+  .briefing-specs {
+    gap: 5px;
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+  }
+  .spec-label {
+    font-size: 10px;
+  }
+  .spec-value {
+    font-size: 11.5px;
+    line-height: 1.36;
+  }
   .briefing-summary {
+    font-size: 11.5px;
+    line-height: 1.48;
+    margin-bottom: 10px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .btn-primary,
+  .btn-ghost {
+    height: 33px;
     font-size: 12px;
-    line-height: 1.55;
-    margin-bottom: 11px;
   }
   .timeline-dock {
     width: calc(100vw - 20px);
@@ -1138,7 +1179,7 @@ body,
     padding: 9px 12px 10px;
   }
   .dock-controls {
-    margin-bottom: 8px;
+    margin-bottom: 7px;
   }
   .speed-btn {
     padding: 4px 6px;

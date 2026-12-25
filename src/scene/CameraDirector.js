@@ -36,8 +36,9 @@ export class CameraDirector {
     this.chaseLingerTimer = 0;
     this.chaseImpactNormal = null;
 
-    // Start framing East Asia & Eurasia/Pacific gracefully
-    const initPos = latLngToVector3(31, 118, 3.05);
+    // Pull camera back slightly on vertical mobile portrait viewports so the full 3D Earth fits cleanly
+    const portraitBoost = this._getPortraitDistanceFactor();
+    const initPos = latLngToVector3(31, 118, 3.05 * portraitBoost);
     this.camera.position.copy(initPos);
     this.controls.target.set(0, 0, 0);
     this.controls.update();
@@ -53,6 +54,14 @@ export class CameraDirector {
     this.controls.addEventListener('end', () => {
       this.isUserInteracting = false;
     });
+  }
+
+  _getPortraitDistanceFactor() {
+    const aspect = this.camera.aspect || 1;
+    if (aspect < 0.75) {
+      return THREE.MathUtils.clamp(0.92 / Math.max(aspect, 0.42), 1.25, 1.65);
+    }
+    return 1.0;
   }
 
   setMode(mode, options = {}) {
@@ -78,7 +87,8 @@ export class CameraDirector {
     if (!keepCurrentMode && this.mode === 'chase') {
       this.setMode('auto');
     }
-    latLngToVector3(lat, lng, distance, this.goalPos);
+    const d = Math.min(4.75, distance * this._getPortraitDistanceFactor());
+    latLngToVector3(lat, lng, d, this.goalPos);
     this.goalTarget.set(0, 0, 0);
     this.goalLerpRate = 3.2;
     this.goalActive = true;
@@ -110,7 +120,8 @@ export class CameraDirector {
     side.normalize();
 
     const separation = Math.acos(THREE.MathUtils.clamp(originVec.dot(targetVec), -1, 1));
-    const desiredDist = THREE.MathUtils.clamp(1.88 + separation * 0.62, 1.92, 3.15);
+    const baseDist = THREE.MathUtils.clamp(1.88 + separation * 0.62, 1.92, 3.15);
+    const desiredDist = Math.min(4.65, baseDist * this._getPortraitDistanceFactor());
 
     const vantageDir = mid
       .clone()
