@@ -257,9 +257,10 @@ function createBlastDomeMaterial(colorHex, accentHex) {
  * exhaust particles, and clickable persistent historical incident beacons.
  */
 export class AttackVFXManager {
-  constructor(scene, onImpactCallback = null) {
+  constructor(scene, onImpactCallback = null, options = {}) {
     this.scene = scene;
     this.onImpactCallback = onImpactCallback;
+    this.isMobile = Boolean(options.isMobile);
 
     this.root = new THREE.Group();
     this.root.name = 'AttackVFXRoot';
@@ -275,22 +276,33 @@ export class AttackVFXManager {
 
     // Shared detonation geometries
     this.planeGeo = new THREE.PlaneGeometry(1, 1);
-    this.domeGeo = new THREE.SphereGeometry(1, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.55);
-    this.domeGeo.rotateX(Math.PI / 2); // Orient dome apex along +Z to match surfaceOrientation
+    this.domeGeo = new THREE.SphereGeometry(
+      1,
+      this.isMobile ? 16 : 24,
+      this.isMobile ? 12 : 18,
+      0,
+      Math.PI * 2,
+      0,
+      Math.PI * 0.55
+    );
+    this.domeGeo.rotateX(Math.PI / 2);
 
     // Delicate Swiss-instrument persistent micro-beacon geometries
-    this.beaconPinGeo = new THREE.SphereGeometry(0.0052, 10, 10);
-    this.beaconRingGeo = new THREE.RingGeometry(0.0086, 0.0102, 24);
+    this.beaconPinGeo = new THREE.SphereGeometry(0.0052, 8, 8);
+    this.beaconRingGeo = new THREE.RingGeometry(0.0086, 0.0102, 20);
     this.beaconHitGeo = new THREE.SphereGeometry(0.028, 8, 8);
+
+    // Cache shared missile materials by style/category so zero new GPU materials compile per launch
+    this.missileMaterialCache = new Map();
 
     this.activeMissiles = [];
     this.activeDetonations = [];
-    this.activeCallouts = []; // { id, attackId, label, sublabel, worldPos, color, ttl, maxTtl, kind }
-    this.beacons = new Map(); // attackId -> { group, hitMesh, attack, ringMesh, coreMesh }
+    this.activeCallouts = [];
+    this.beacons = new Map();
     this.hitMeshes = [];
 
-    // Dedicated GPU particle pool for crisp exhaust embers + impact debris + exfiltration plumes
-    this.maxParticles = 2400;
+    this.maxActiveMissiles = this.isMobile ? 10 : 26;
+    this.maxParticles = this.isMobile ? 550 : 2000;
     this._initParticlePool();
 
     this.focusedMissile = null;
@@ -326,7 +338,7 @@ export class AttackVFXManager {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       uniforms: {
-        uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+        uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 2) },
       },
       vertexShader: /* glsl */ `
         attribute vec3 aColor;
@@ -340,7 +352,7 @@ export class AttackVFXManager {
           vAlpha = aAlpha;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mv;
-          gl_PointSize = clamp(aSize * uPixelRatio * (4.6 / max(-mv.z, 0.35)), 1.2, 11.0);
+          gl_PointSize = clamp(aSize * uPixelRatio * (4.6 / max(-mv.z, 0.35)), 1.2, 10.0);
         }
       `,
       fragmentShader: /* glsl */ `
@@ -386,63 +398,74 @@ export class AttackVFXManager {
     this.pGravity[idx] = gravity;
   }
 
-  _buildMissileMesh(colorHex, accentHex, style) {
-    const group = new THREE.Group();
-    const isStealth = style === 'stealth' || style === 'barrage';
+  _getSharedMissileMaterials(colorHex, accentHex, isStealth) {
+    const key = `${colorHex}-${accentHex}-${isStealth ? 1 : 0}`;
+    if (this.missileMaterialCache.has(key)) {
+      return this.missileMaterialCache.get(key);
+    }
 
     const hullMat = new THREE.MeshStandardMaterial({
       color: isStealth ? 0x94a3b8 : 0xdbe6f2,
       metalness: 0.78,
       roughness: 0.24,
       emissive: new THREE.Color(colorHex),
-      emissiveIntensity: 0.28,
+      emissiveIntensity: this.isMobile ? 0.42 : 0.28,
     });
-    const body = new THREE.Mesh(isStealth ? this.geoms.dartGeo : this.geoms.bodyGeo, hullMat);
-    group.add(body);
-
-    const collarMat = new THREE.MeshBasicMaterial({
-      color: accentHex,
-    });
-    const collar = new THREE.Mesh(this.geoms.collarGeo, collarMat);
-    if (isStealth) collar.scale.set(0.72, 0.72, 0.8);
-    group.add(collar);
-
+    const collarMat = new THREE.MeshBasicMaterial({ color: accentHex });
     const finMat = new THREE.MeshStandardMaterial({
       color: 0x475569,
       metalness: 0.72,
       roughness: 0.32,
       emissive: new THREE.Color(colorHex),
-      emissiveIntensity: 0.22,
+      emissiveIntensity: this.isMobile ? 0.34 : 0.22,
     });
+    const plumeMat = new THREE.MeshBasicMaterial({
+      color: accentHex,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const glowMat = new THREE.SpriteMaterial({
+      map: this.glowTex,
+      color: colorHex,
+      transparent: true,
+      opacity: this.isMobile ? 0.85 : 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    const bundle = { hullMat, collarMat, finMat, plumeMat, glowMat };
+    this.missileMaterialCache.set(key, bundle);
+    return bundle;
+  }
+
+  _buildMissileMesh(colorHex, accentHex, style) {
+    const group = new THREE.Group();
+    const isStealth = style === 'stealth' || style === 'barrage';
+    const mats = this._getSharedMissileMaterials(colorHex, accentHex, isStealth);
+
+    const body = new THREE.Mesh(isStealth ? this.geoms.dartGeo : this.geoms.bodyGeo, mats.hullMat);
+    group.add(body);
+
+    const collar = new THREE.Mesh(this.geoms.collarGeo, mats.collarMat);
+    if (isStealth) collar.scale.set(0.72, 0.72, 0.8);
+    group.add(collar);
+
     for (let i = 0; i < 4; i++) {
-      const fin = new THREE.Mesh(this.geoms.finGeo, finMat);
+      const fin = new THREE.Mesh(this.geoms.finGeo, mats.finMat);
       fin.rotation.z = (i * Math.PI) / 2;
       if (isStealth) fin.scale.set(0.7, 0.7, 0.85);
       group.add(fin);
     }
 
-    const plumeMat = new THREE.MeshBasicMaterial({
-      color: accentHex,
-      transparent: true,
-      opacity: 0.88,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const plume = new THREE.Mesh(this.geoms.plumeGeo, plumeMat);
+    const plume = new THREE.Mesh(this.geoms.plumeGeo, mats.plumeMat);
     group.add(plume);
 
-    const glowMat = new THREE.SpriteMaterial({
-      map: this.glowTex,
-      color: colorHex,
-      transparent: true,
-      opacity: 0.65,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const glowSprite = new THREE.Sprite(glowMat);
+    const glowSprite = new THREE.Sprite(mats.glowMat);
     glowSprite.position.set(0, 0, -1.25);
-    glowSprite.scale.set(0.95, 0.95, 1.0);
+    glowSprite.scale.set(this.isMobile ? 1.25 : 0.95, this.isMobile ? 1.25 : 0.95, 1.0);
     group.add(glowSprite);
 
     return {
@@ -450,11 +473,7 @@ export class AttackVFXManager {
       plume,
       glowSprite,
       dispose() {
-        hullMat.dispose();
-        collarMat.dispose();
-        finMat.dispose();
-        plumeMat.dispose();
-        glowMat.dispose();
+        // Shared materials & geometries remain cached for zero-allocation reuse
       },
     };
   }
@@ -523,13 +542,15 @@ export class AttackVFXManager {
         },
       });
     } else if (style === 'barrage') {
-      // DDoS / Botnet swarm: rapid multi-origin converging salvos
+      // DDoS / Botnet swarm: clean multi-origin converging salvos capped safely for GPU budgets
       const origins = [attack.origin, ...(attack.extraOrigins || [])];
-      const waves = isReplay ? 3 : 2;
-      let waveIdx = 0;
-      for (let w = 0; w < waves; w++) {
+      const maxBarrage = this.isMobile ? 4 : isReplay ? 9 : 7;
+      const waves = this.isMobile ? 1 : 2;
+      let spawned = 0;
+      outer: for (let w = 0; w < waves; w++) {
         for (let oi = 0; oi < origins.length; oi++) {
           for (let ti = 0; ti < attack.targets.length; ti++) {
+            if (spawned >= maxBarrage) break outer;
             const m = this._spawnSingleMissile({
               attack,
               origin: origins[oi],
@@ -537,19 +558,20 @@ export class AttackVFXManager {
               colorHex: cat.hex,
               accentHex: cat.secondaryHex,
               style: 'barrage',
-              delay: w * 0.36 + (oi * 0.08 + ti * 0.07),
-              duration: (1.55 + (waveIdx % 3) * 0.16) / speedFactor,
+              delay: w * 0.34 + (oi * 0.1 + ti * 0.08),
+              duration: (1.55 + (spawned % 3) * 0.15) / speedFactor,
               isLead: !leadMissile,
-              altitudeScale: 0.85 + (w * 0.12),
+              altitudeScale: 0.85 + w * 0.12,
             });
             if (!leadMissile) leadMissile = m;
-            waveIdx++;
+            spawned++;
           }
         }
       }
     } else {
       // Standard Ballistic, MIRV multi-target salvo, or Stealth precision dart
-      attack.targets.forEach((target, idx) => {
+      const targets = this.isMobile ? attack.targets.slice(0, 4) : attack.targets;
+      targets.forEach((target, idx) => {
         const m = this._spawnSingleMissile({
           attack,
           origin: attack.origin,
@@ -557,8 +579,8 @@ export class AttackVFXManager {
           colorHex: cat.hex,
           accentHex: cat.secondaryHex,
           style,
-          delay: idx * (style === 'mirv' ? 0.14 : 0.2),
-          duration: ((isReplay ? 2.75 : 2.25) + idx * 0.12) / speedFactor,
+          delay: idx * (style === 'mirv' ? 0.16 : 0.2),
+          duration: ((isReplay ? 2.65 : 2.2) + idx * 0.12) / speedFactor,
           isLead: idx === 0,
         });
         if (idx === 0) leadMissile = m;
@@ -584,28 +606,37 @@ export class AttackVFXManager {
     altitudeScale = 1.0,
     onDetonate = null,
   }) {
+    // Recycle oldest missile gracefully if at GPU budget limit (prevents 16x speed memory spike)
+    while (this.activeMissiles.length >= this.maxActiveMissiles) {
+      const oldest = this.activeMissiles.shift();
+      if (oldest) {
+        if (this.focusedMissile === oldest) this.focusedMissile = null;
+        this._disposeMissile(oldest);
+      }
+    }
+
+    const arcSegs = this.isMobile ? 42 : 68;
     const arc = createBallisticArc(origin, target, {
-      segments: 76,
+      segments: arcSegs,
     });
     if (altitudeScale !== 1.0) {
-      // Rebuild with adjusted altitude for secondary hops / barrage layering
       const customArc = createBallisticArc(origin, target, {
-        segments: 72,
+        segments: arcSegs,
         altitude: arc.maxAltitude * altitudeScale,
       });
       Object.assign(arc, customArc);
     }
 
     const tubeRadius =
-      style === 'ballistic'
-        ? 0.0042
+      (style === 'ballistic'
+        ? 0.0044
         : style === 'barrage'
-          ? 0.0024
+          ? 0.0026
           : style === 'stealth'
-            ? 0.0026
-            : 0.0034;
+            ? 0.0028
+            : 0.0036) * (this.isMobile ? 1.2 : 1.0);
 
-    const tubeGeo = new THREE.TubeGeometry(arc.curve, 76, tubeRadius, 6, false);
+    const tubeGeo = new THREE.TubeGeometry(arc.curve, arcSegs, tubeRadius, this.isMobile ? 4 : 6, false);
     const tubeMat = createTrajectoryMaterial(colorHex, accentHex);
     const tubeMesh = new THREE.Mesh(tubeGeo, tubeMat);
     tubeMesh.visible = false;
@@ -632,7 +663,7 @@ export class AttackVFXManager {
       delay,
       elapsed: -delay,
       duration: Math.max(0.85, duration),
-      lingerDuration: 2.6,
+      lingerDuration: this.isMobile ? 1.8 : 2.5,
       detonated: false,
       done: false,
       isLead,
@@ -756,7 +787,13 @@ export class AttackVFXManager {
     tangentA.normalize();
     const tangentB = new THREE.Vector3().crossVectors(normal, tangentA).normalize();
 
-    const sparkCount = style === 'barrage' ? 18 : Math.round(32 + severity * 10);
+    const sparkCount = this.isMobile
+      ? style === 'barrage'
+        ? 8
+        : Math.round(14 + severity * 3)
+      : style === 'barrage'
+        ? 16
+        : Math.round(30 + severity * 8);
     const cMain = new THREE.Color(colorHex);
     const cHot = new THREE.Color(accentHex);
     const cWhite = new THREE.Color(0xfff6e5);
@@ -996,7 +1033,8 @@ export class AttackVFXManager {
         // Animate rocket thruster flicker
         const flicker = 0.85 + Math.sin(this.time * 48 + i * 7) * 0.22;
         m.model.plume.scale.set(1, 1, flicker);
-        m.model.glowSprite.material.opacity = 0.78 + flicker * 0.2;
+        const gScale = (this.isMobile ? 1.18 : 0.92) * (0.9 + flicker * 0.14);
+        m.model.glowSprite.scale.set(gScale, gScale, 1.0);
 
         // Update luminous wake shader
         const tailLen = m.style === 'barrage' ? 0.34 : 0.56;
@@ -1005,7 +1043,8 @@ export class AttackVFXManager {
         m.tubeMat.uniforms.uOpacity.value = 1.0;
 
         // Emit exhaust sparks along wake
-        m.emitAccum += dt * (m.style === 'barrage' ? 28 : 54);
+        const emitRate = this.isMobile ? 16 : m.style === 'barrage' ? 24 : 46;
+        m.emitAccum += dt * emitRate;
         while (m.emitAccum >= 1.0) {
           m.emitAccum -= 1.0;
           tmpRand.set(

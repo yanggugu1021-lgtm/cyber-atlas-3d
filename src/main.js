@@ -5,7 +5,7 @@ import { TimelineEngine } from './engine/TimelineEngine.js';
 import { SoundEngine } from './engine/SoundEngine.js';
 import { HUDController } from './ui/HUDController.js';
 
-function bootstrap() {
+async function bootstrap() {
   const container = document.getElementById('scene-container');
   const sound = new SoundEngine();
 
@@ -207,6 +207,9 @@ function bootstrap() {
   });
   hud.updateCategoryFilters(timeline.activeCategories);
   hud.updateCameraMode(sceneManager.cameraDirector.mode);
+
+  // Load adaptive 3D Earth (110m mobile / 50m desktop) before starting timeline
+  await sceneManager.init();
 
   // Kick off timeline cleanly from 2000.01
   timeline.seekToMonth(0, { triggerCurrent: true });

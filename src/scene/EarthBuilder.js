@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { feature, mesh as topoMesh } from 'topojson-client';
-import countries50m from 'world-atlas/countries-50m.json';
 import { EARTH_RADIUS, latLngToVector3 } from './geo.js';
 
 // Curated global metropolitan corridors for NASA Black Marble–style night city lights
@@ -52,7 +51,6 @@ const MAJOR_CITY_LIGHTS = [
   [-36.85, 174.76, 0.65],
 ];
 
-// Deterministic PRNG for natural-looking procedural urban sprawl & terrain detail
 function mulberry32(seed) {
   let a = seed;
   return function () {
@@ -95,12 +93,14 @@ function traceGeoFeature(ctx, geoFeature, width, height) {
 }
 
 /**
- * Generates a cohesive 4K cartographic PBR texture suite (albedo, roughness, bump, city lights)
- * directly from bundled Natural Earth 1:50m TopoJSON geometry.
+ * Generates adaptive cartographic PBR textures from bundled Natural Earth TopoJSON.
+ * Mobile uses lean 1024x512 textures (~5MB VRAM) while desktop uses crisp 2048x1024.
  */
-function generateEarthTextures(countriesGeo) {
-  const W = 2048;
-  const H = 1024;
+function generateEarthTextures(countriesGeo, { isMobile, maxAnisotropy }) {
+  const W = isMobile ? 1024 : 2048;
+  const H = isMobile ? 512 : 1024;
+  const scale = W / 2048;
+  const aniso = Math.min(isMobile ? 4 : 8, maxAnisotropy || 4);
 
   // 1. Albedo Canvas
   const albedoCanvas = document.createElement('canvas');
@@ -108,7 +108,6 @@ function generateEarthTextures(countriesGeo) {
   albedoCanvas.height = H;
   const ctx = albedoCanvas.getContext('2d');
 
-  // Deep satin oceanic gradient (rich obsidian navy, subtle polar shift)
   const oceanGrad = ctx.createLinearGradient(0, 0, 0, H);
   oceanGrad.addColorStop(0.0, '#070c16');
   oceanGrad.addColorStop(0.18, '#091221');
@@ -118,12 +117,12 @@ function generateEarthTextures(countriesGeo) {
   ctx.fillStyle = oceanGrad;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle bathymetric ocean micro-texture
   const rand = mulberry32(20260401);
-  for (let i = 0; i < 380; i++) {
+  const oceanPatches = isMobile ? 140 : 340;
+  for (let i = 0; i < oceanPatches; i++) {
     const x = rand() * W;
     const y = rand() * H;
-    const r = 24 + rand() * 96;
+    const r = (24 + rand() * 96) * scale;
     const g = ctx.createRadialGradient(x, y, 0, x, y, r);
     g.addColorStop(0, rand() > 0.5 ? 'rgba(34, 68, 110, 0.07)' : 'rgba(2, 6, 14, 0.08)');
     g.addColorStop(1, 'rgba(0, 0, 0, 0)');
@@ -133,9 +132,9 @@ function generateEarthTextures(countriesGeo) {
     ctx.fill();
   }
 
-  // Ultra-subtle cartographic graticule in ocean (every 15 deg)
+  // Subtle cartographic graticule in ocean (every 15 deg)
   ctx.strokeStyle = 'rgba(148, 178, 212, 0.05)';
-  ctx.lineWidth = 0.8;
+  ctx.lineWidth = Math.max(0.5, 0.8 * scale);
   ctx.beginPath();
   for (let lng = -165; lng <= 180; lng += 15) {
     const x = ((lng + 180) / 360) * W;
@@ -149,14 +148,13 @@ function generateEarthTextures(countriesGeo) {
   }
   ctx.stroke();
 
-  // Equator hairline
   ctx.strokeStyle = 'rgba(168, 198, 232, 0.09)';
   ctx.beginPath();
   ctx.moveTo(0, H * 0.5);
   ctx.lineTo(W, H * 0.5);
   ctx.stroke();
 
-  // Layered continental shelf bathymetry glow around landmasses (fast & crisp)
+  // Layered continental shelf bathymetry glow
   ctx.save();
   ctx.beginPath();
   for (const f of countriesGeo.features) {
@@ -164,14 +162,14 @@ function generateEarthTextures(countriesGeo) {
   }
   ctx.lineJoin = 'round';
   ctx.strokeStyle = 'rgba(38, 86, 138, 0.16)';
-  ctx.lineWidth = 14;
+  ctx.lineWidth = 14 * scale;
   ctx.stroke();
   ctx.strokeStyle = 'rgba(56, 114, 172, 0.22)';
-  ctx.lineWidth = 6;
+  ctx.lineWidth = 6 * scale;
   ctx.stroke();
   ctx.restore();
 
-  // Landmass fills with refined subtle per-nation luminance modulation
+  // Landmass fills with subtle per-nation luminance modulation
   ctx.save();
   for (let idx = 0; idx < countriesGeo.features.length; idx++) {
     const f = countriesGeo.features[idx];
@@ -194,10 +192,11 @@ function generateEarthTextures(countriesGeo) {
     traceGeoFeature(ctx, f, W, H);
   }
   ctx.clip();
-  for (let i = 0; i < 480; i++) {
+  const topoPatches = isMobile ? 160 : 420;
+  for (let i = 0; i < topoPatches; i++) {
     const x = rand() * W;
     const y = rand() * H;
-    const r = 10 + rand() * 52;
+    const r = (10 + rand() * 52) * scale;
     const g = ctx.createRadialGradient(x, y, 0, x, y, r);
     const light = rand() > 0.45;
     g.addColorStop(0, light ? 'rgba(104, 132, 166, 0.1)' : 'rgba(6, 10, 16, 0.13)');
@@ -209,23 +208,21 @@ function generateEarthTextures(countriesGeo) {
   }
   ctx.restore();
 
-  // Delicate baked coastlines & borders (complemented by 3D vector lines)
   ctx.beginPath();
   for (const f of countriesGeo.features) {
     traceGeoFeature(ctx, f, W, H);
   }
-  ctx.strokeStyle = 'rgba(156, 186, 218, 0.32)';
-  ctx.lineWidth = 0.85;
+  ctx.strokeStyle = 'rgba(156, 186, 218, 0.34)';
+  ctx.lineWidth = Math.max(0.6, 0.85 * scale);
   ctx.stroke();
 
-  // 2. Roughness + Bump Canvas (1024x512)
-  const BW = 1024;
-  const BH = 512;
+  // 2. Roughness + Bump Canvases (512x256 mobile, 1024x512 desktop)
+  const BW = isMobile ? 512 : 1024;
+  const BH = isMobile ? 256 : 512;
   const roughCanvas = document.createElement('canvas');
   roughCanvas.width = BW;
   roughCanvas.height = BH;
   const rCtx = roughCanvas.getContext('2d');
-  // Ocean = glossy satin (~0.36 -> 92), Land = crisp architectural matte (~0.88 -> 225)
   rCtx.fillStyle = 'rgb(96, 96, 96)';
   rCtx.fillRect(0, 0, BW, BH);
   rCtx.beginPath();
@@ -235,36 +232,40 @@ function generateEarthTextures(countriesGeo) {
   rCtx.fillStyle = 'rgb(228, 228, 228)';
   rCtx.fill();
 
-  const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = BW;
-  bumpCanvas.height = BH;
-  const bCtx = bumpCanvas.getContext('2d');
-  bCtx.fillStyle = '#080808';
-  bCtx.fillRect(0, 0, BW, BH);
-  bCtx.save();
-  bCtx.beginPath();
-  for (const f of countriesGeo.features) {
-    traceGeoFeature(bCtx, f, BW, BH);
-  }
-  bCtx.fillStyle = '#909090';
-  bCtx.fill();
-  bCtx.clip();
-  // Subtle continental topographic ridges
-  for (let i = 0; i < 320; i++) {
-    const x = rand() * BW;
-    const y = rand() * BH;
-    const rad = 5 + rand() * 24;
-    const g = bCtx.createRadialGradient(x, y, 0, x, y, rad);
-    g.addColorStop(0, 'rgba(255, 255, 255, 0.16)');
-    g.addColorStop(1, 'rgba(144, 144, 144, 0)');
-    bCtx.fillStyle = g;
+  let bumpTex = null;
+  if (!isMobile) {
+    const bumpCanvas = document.createElement('canvas');
+    bumpCanvas.width = BW;
+    bumpCanvas.height = BH;
+    const bCtx = bumpCanvas.getContext('2d');
+    bCtx.fillStyle = '#080808';
+    bCtx.fillRect(0, 0, BW, BH);
+    bCtx.save();
     bCtx.beginPath();
-    bCtx.arc(x, y, rad, 0, Math.PI * 2);
+    for (const f of countriesGeo.features) {
+      traceGeoFeature(bCtx, f, BW, BH);
+    }
+    bCtx.fillStyle = '#909090';
     bCtx.fill();
+    bCtx.clip();
+    for (let i = 0; i < 280; i++) {
+      const x = rand() * BW;
+      const y = rand() * BH;
+      const rad = 5 + rand() * 24;
+      const g = bCtx.createRadialGradient(x, y, 0, x, y, rad);
+      g.addColorStop(0, 'rgba(255, 255, 255, 0.16)');
+      g.addColorStop(1, 'rgba(144, 144, 144, 0)');
+      bCtx.fillStyle = g;
+      bCtx.beginPath();
+      bCtx.arc(x, y, rad, 0, Math.PI * 2);
+      bCtx.fill();
+    }
+    bCtx.restore();
+    bumpTex = new THREE.CanvasTexture(bumpCanvas);
+    bumpTex.anisotropy = aniso;
   }
-  bCtx.restore();
 
-  // 3. Emissive Night City Lights Canvas (2048x1024 clipped strictly to land!)
+  // 3. Emissive Night City Lights Canvas (clipped strictly to land)
   const cityCanvas = document.createElement('canvas');
   cityCanvas.width = W;
   cityCanvas.height = H;
@@ -284,8 +285,7 @@ function generateEarthTextures(countriesGeo) {
     const cx = ((lng + 180) / 360) * W;
     const cy = ((90 - lat) / 180) * H;
 
-    // Warm urban glow halo
-    const haloR = 7 + intensity * 10;
+    const haloR = (7 + intensity * 10) * scale;
     const halo = cCtx.createRadialGradient(cx, cy, 0, cx, cy, haloR);
     halo.addColorStop(0, `rgba(255, 214, 153, ${0.46 * intensity})`);
     halo.addColorStop(0.38, `rgba(245, 168, 76, ${0.24 * intensity})`);
@@ -295,14 +295,13 @@ function generateEarthTextures(countriesGeo) {
     cCtx.arc(cx, cy, haloR, 0, Math.PI * 2);
     cCtx.fill();
 
-    // Fine urban cluster satellites for photorealistic Black Marble texture
-    const dots = Math.floor(12 + intensity * 18);
+    const dots = Math.floor((isMobile ? 7 : 12) + intensity * (isMobile ? 10 : 18));
     for (let d = 0; d < dots; d++) {
       const ang = rand() * Math.PI * 2;
       const dist = Math.pow(rand(), 1.65) * haloR * 1.15;
       const dx = cx + Math.cos(ang) * dist;
       const dy = cy + Math.sin(ang) * dist * 0.85;
-      const dotR = 0.55 + rand() * 1.15;
+      const dotR = (0.55 + rand() * 1.15) * Math.max(0.65, scale);
       const alpha = (0.18 + rand() * 0.44) * intensity;
       cCtx.fillStyle = `rgba(255, 224, 174, ${alpha})`;
       cCtx.beginPath();
@@ -314,24 +313,18 @@ function generateEarthTextures(countriesGeo) {
 
   const albedoTex = new THREE.CanvasTexture(albedoCanvas);
   albedoTex.colorSpace = THREE.SRGBColorSpace;
-  albedoTex.anisotropy = 16;
+  albedoTex.anisotropy = aniso;
 
   const roughTex = new THREE.CanvasTexture(roughCanvas);
-  roughTex.anisotropy = 8;
-
-  const bumpTex = new THREE.CanvasTexture(bumpCanvas);
-  bumpTex.anisotropy = 8;
+  roughTex.anisotropy = aniso;
 
   const cityTex = new THREE.CanvasTexture(cityCanvas);
   cityTex.colorSpace = THREE.SRGBColorSpace;
-  cityTex.anisotropy = 16;
+  cityTex.anisotropy = aniso;
 
   return { albedoTex, roughTex, bumpTex, cityTex };
 }
 
-/**
- * Generates crisp 3D vector LineSegments directly on the globe surface from TopoJSON arcs.
- */
 function buildVectorBorders(topology, radiusOffset, filterFn, color, opacity) {
   const multiLine = topoMesh(topology, topology.objects.countries, filterFn);
   const positions = [];
@@ -342,7 +335,6 @@ function buildVectorBorders(topology, radiusOffset, filterFn, color, opacity) {
     for (let i = 0; i < line.length - 1; i++) {
       const [lng1, lat1] = line[i];
       const [lng2, lat2] = line[i + 1];
-      // Skip antimeridian jump artifacts
       if (Math.abs(lng2 - lng1) > 90) continue;
 
       latLngToVector3(lat1, lng1, r, v);
@@ -363,12 +355,10 @@ function buildVectorBorders(topology, radiusOffset, filterFn, color, opacity) {
   return new THREE.LineSegments(geometry, material);
 }
 
-/**
- * Creates a soft procedural atmospheric cloud veil texture.
- */
-function createCloudTexture() {
-  const W = 1024;
-  const H = 512;
+function createCloudTexture(isMobile) {
+  const W = isMobile ? 512 : 1024;
+  const H = isMobile ? 256 : 512;
+  const scale = W / 1024;
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
@@ -376,11 +366,12 @@ function createCloudTexture() {
   ctx.clearRect(0, 0, W, H);
 
   const rand = mulberry32(99123);
-  for (let i = 0; i < 420; i++) {
+  const count = isMobile ? 160 : 360;
+  for (let i = 0; i < count; i++) {
     const x = rand() * W;
     const y = (0.08 + rand() * 0.84) * H;
-    const rx = 22 + rand() * 95;
-    const ry = 8 + rand() * 26;
+    const rx = (22 + rand() * 95) * scale;
+    const ry = (8 + rand() * 26) * scale;
     const rot = (rand() - 0.5) * 0.4;
     ctx.save();
     ctx.translate(x, y);
@@ -403,11 +394,10 @@ function createCloudTexture() {
   return tex;
 }
 
-/**
- * Creates custom GLSL Rayleigh Fresnel atmospheric scattering shell.
- */
-function createAtmosphereMesh(sunDirection) {
-  const outerGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.078, 96, 64);
+function createAtmosphereMesh(sunDirection, isMobile) {
+  const segW = isMobile ? 48 : 80;
+  const segH = isMobile ? 36 : 56;
+  const outerGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.078, segW, segH);
   const outerMat = new THREE.ShaderMaterial({
     uniforms: {
       uSunDir: { value: sunDirection.clone().normalize() },
@@ -432,7 +422,6 @@ function createAtmosphereMesh(sunDirection) {
       varying vec3 vWorldPos;
       void main() {
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
-        // BackSide normal points outward; view dot is negative near center, approaches 0 at rim
         float rim = clamp(0.66 - dot(-vWorldNormal, viewDir), 0.0, 1.0);
         float glow = pow(rim, 3.6);
         float sunWrap = smoothstep(-0.35, 0.85, dot(vWorldNormal, uSunDir));
@@ -448,8 +437,7 @@ function createAtmosphereMesh(sunDirection) {
   });
   const outerMesh = new THREE.Mesh(outerGeo, outerMat);
 
-  // Delicate front-facing inner Fresnel limb haze
-  const innerGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.005, 96, 64);
+  const innerGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.005, segW, segH);
   const innerMat = new THREE.ShaderMaterial({
     uniforms: {
       uSunDir: { value: sunDirection.clone().normalize() },
@@ -490,21 +478,18 @@ function createAtmosphereMesh(sunDirection) {
   return { group, outerMat, innerMat };
 }
 
-/**
- * Builds an antialiased deep-space starfield with natural stellar color temperatures.
- */
-function createStarfield() {
-  const count = 3200;
+function createStarfield(isMobile) {
+  const count = isMobile ? 1100 : 2800;
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
   const sizes = new Float32Array(count);
   const rand = mulberry32(42026);
 
   const palette = [
-    new THREE.Color('#dbeafe'), // cool O/B star
-    new THREE.Color('#f8fafc'), // pure white A/F
-    new THREE.Color('#fef3c7'), // warm G/K
-    new THREE.Color('#bfdbfe'), // pale blue
+    new THREE.Color('#dbeafe'),
+    new THREE.Color('#f8fafc'),
+    new THREE.Color('#fef3c7'),
+    new THREE.Color('#bfdbfe'),
   ];
 
   for (let i = 0; i < count; i++) {
@@ -524,7 +509,7 @@ function createStarfield() {
     colors[i * 3 + 1] = col.g * brightness;
     colors[i * 3 + 2] = col.b * brightness;
 
-    sizes[i] = 0.8 + Math.pow(rand(), 3.0) * 2.6;
+    sizes[i] = 0.8 + Math.pow(rand(), 3.0) * 2.4;
   }
 
   const geometry = new THREE.BufferGeometry();
@@ -538,7 +523,7 @@ function createStarfield() {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     uniforms: {
-      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2) },
     },
     vertexShader: /* glsl */ `
       attribute float aSize;
@@ -548,7 +533,7 @@ function createStarfield() {
         vColor = color;
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
         gl_Position = projectionMatrix * mv;
-        gl_PointSize = aSize * uPixelRatio * (46.0 / -mv.z);
+        gl_PointSize = clamp(aSize * uPixelRatio * (44.0 / -mv.z), 1.0, 5.0);
       }
     `,
     fragmentShader: /* glsl */ `
@@ -567,59 +552,72 @@ function createStarfield() {
 }
 
 /**
- * Builds the complete high-craft 3D Earth globe assembly.
+ * Asynchronously loads optimal Natural Earth topology (110m on mobile, 50m on desktop)
+ * and constructs the 3D Earth globe assembly with safe VRAM budgets.
  */
-export function buildEarthAssembly(sunDirection) {
-  const countriesGeo = feature(countries50m, countries50m.objects.countries);
-  const { albedoTex, roughTex, bumpTex, cityTex } = generateEarthTextures(countriesGeo);
+export async function buildEarthAssembly(sunDirection, options = {}) {
+  const isMobile = Boolean(options.isMobile);
+  const maxAnisotropy = options.maxAnisotropy || 4;
+
+  // Dynamic import lets Vite code-split the 739KB 50m file so phones only download 106KB!
+  const atlasModule = isMobile
+    ? await import('world-atlas/countries-110m.json')
+    : await import('world-atlas/countries-50m.json');
+  const topology = atlasModule.default || atlasModule;
+
+  const countriesGeo = feature(topology, topology.objects.countries);
+  const { albedoTex, roughTex, bumpTex, cityTex } = generateEarthTextures(countriesGeo, {
+    isMobile,
+    maxAnisotropy,
+  });
 
   const root = new THREE.Group();
   root.name = 'EarthAssembly';
 
-  // Core Earth sphere with PBR specular oceans, matte landmasses, subtle relief, and night city lights
-  const sphereGeo = new THREE.SphereGeometry(EARTH_RADIUS, 128, 96);
+  const sphereGeo = new THREE.SphereGeometry(
+    EARTH_RADIUS,
+    isMobile ? 64 : 112,
+    isMobile ? 48 : 84
+  );
   const sphereMat = new THREE.MeshStandardMaterial({
     map: albedoTex,
     roughnessMap: roughTex,
     roughness: 0.95,
     metalness: 0.14,
-    bumpMap: bumpTex,
-    bumpScale: 0.0085,
+    bumpMap: bumpTex || undefined,
+    bumpScale: bumpTex ? 0.008 : 0,
     emissiveMap: cityTex,
     emissive: new THREE.Color('#ffcf86'),
-    emissiveIntensity: 0.88,
+    emissiveIntensity: 0.92,
   });
   const earthMesh = new THREE.Mesh(sphereGeo, sphereMat);
   earthMesh.name = 'EarthSurface';
   root.add(earthMesh);
 
-  // Crisp 3D vector coastlines (outer edges where a === b)
   const coastlines = buildVectorBorders(
-    countries50m,
+    topology,
     0.0018,
     (a, b) => a === b,
     0x9fc5e8,
-    0.34
+    0.36
   );
   root.add(coastlines);
 
-  // Delicate 3D interior national borders (a !== b)
   const borders = buildVectorBorders(
-    countries50m,
+    topology,
     0.0016,
     (a, b) => a !== b,
     0x7c93ad,
-    0.15
+    0.16
   );
   root.add(borders);
 
-  // Subtle drifting orbital cloud veil
-  const cloudTex = createCloudTexture();
-  const cloudGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.008, 64, 48);
+  const cloudTex = createCloudTexture(isMobile);
+  const cloudGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.008, isMobile ? 40 : 64, isMobile ? 28 : 48);
   const cloudMat = new THREE.MeshStandardMaterial({
     map: cloudTex,
     transparent: true,
-    opacity: 0.55,
+    opacity: 0.52,
     depthWrite: false,
     roughness: 1.0,
     metalness: 0.0,
@@ -627,12 +625,10 @@ export function buildEarthAssembly(sunDirection) {
   const cloudMesh = new THREE.Mesh(cloudGeo, cloudMat);
   root.add(cloudMesh);
 
-  // Atmospheric Rayleigh Fresnel shell
-  const atmosphere = createAtmosphereMesh(sunDirection);
+  const atmosphere = createAtmosphereMesh(sunDirection, isMobile);
   root.add(atmosphere.group);
 
-  // Deep-space starfield
-  const stars = createStarfield();
+  const stars = createStarfield(isMobile);
   root.add(stars);
 
   return {

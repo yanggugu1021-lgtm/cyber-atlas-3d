@@ -7,37 +7,43 @@ import { buildEarthAssembly } from './EarthBuilder.js';
 import { AttackVFXManager } from './AttackVFX.js';
 import { CameraDirector } from './CameraDirector.js';
 
+function detectMobileDevice() {
+  const ua = navigator.userAgent || '';
+  const uaMobile = /Android|iPhone|iPad|iPod|Mobile|CriOS|FxiOS/i.test(ua);
+  const coarsePointer = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  return uaMobile || coarsePointer || window.innerWidth <= 768;
+}
+
 /**
- * Owns the WebGL2 renderer, ACES Filmic Bloom post-processing pipeline, lighting,
- * 3D Earth, Attack VFX, Camera Director, raycasting, and 3D->2D callout projection.
+ * Owns the WebGL renderer, adaptive post-processing (desktop Bloom vs lean mobile direct path),
+ * lighting, 3D Earth, Attack VFX, Camera Director, raycasting, and 3D->2D callout projection.
  */
 export class SceneManager {
   constructor(container, callbacks = {}) {
     this.container = container;
     this.callbacks = callbacks;
+    this.isMobile = detectMobileDevice();
 
     this.width = container.clientWidth || window.innerWidth;
     this.height = container.clientHeight || window.innerHeight;
 
-    // Scene
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#04070d');
 
-    // Camera
-    this.camera = new THREE.PerspectiveCamera(40, this.width / this.height, 0.04, 120);
+    this.camera = new THREE.PerspectiveCamera(this.isMobile ? 46 : 40, this.width / this.height, 0.04, 120);
 
-    // WebGL2 Renderer
+    // WebGL Renderer: mobile caps DPR at 1.5 and skips heavy HalfFloat bloom targets to prevent iOS/Android OOM
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
-      powerPreference: 'high-performance',
+      powerPreference: this.isMobile ? 'default' : 'high-performance',
     });
     this.renderer.setSize(this.width, this.height);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.14;
+    this.renderer.toneMappingExposure = this.isMobile ? 1.2 : 1.14;
     container.appendChild(this.renderer.domElement);
 
-    // Lighting setup: cinematic key sun + cool rim bounce + subtle hemisphere fill
+    // Lighting setup
     this.sunDirection = new THREE.Vector3(4.5, 2.2, 3.8).normalize();
     const sunLight = new THREE.DirectionalLight(0xfff4e4, 2.45);
     sunLight.position.copy(this.sunDirection).multiplyScalar(12);
@@ -50,28 +56,35 @@ export class SceneManager {
     const hemiLight = new THREE.HemisphereLight(0x9fc2e8, 0x0d1524, 0.72);
     this.scene.add(hemiLight);
 
-    // Post-processing: crisp high-threshold bloom so only missile tips & blast cores glow softly
-    this.composer = new EffectComposer(this.renderer);
-    this.renderPass = new RenderPass(this.scene, this.camera);
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(this.width, this.height),
-      0.34, // strength: crisp cinema bloom, zero washout
-      0.30, // radius: tight halo
-      0.82  // threshold: keeps continents, coastlines, and mid-tones razor sharp
+    // Desktop gets ACES Filmic + UnrealBloomPass; Mobile renders directly via hardware MSAA (~150MB VRAM saved)
+    this.useBloom = !this.isMobile;
+    this.composer = null;
+    this.bloomPass = null;
+    if (this.useBloom) {
+      this.composer = new EffectComposer(this.renderer);
+      this.renderPass = new RenderPass(this.scene, this.camera);
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(this.width, this.height),
+        0.34,
+        0.30,
+        0.82
+      );
+      this.outputPass = new OutputPass();
+      this.composer.addPass(this.renderPass);
+      this.composer.addPass(this.bloomPass);
+      this.composer.addPass(this.outputPass);
+    }
+
+    this.earth = null;
+
+    // 3D Attack VFX Manager with adaptive mobile budget
+    this.vfx = new AttackVFXManager(
+      this.scene,
+      (attack, target) => {
+        if (this.callbacks.onImpact) this.callbacks.onImpact(attack, target);
+      },
+      { isMobile: this.isMobile }
     );
-    this.outputPass = new OutputPass();
-    this.composer.addPass(this.renderPass);
-    this.composer.addPass(this.bloomPass);
-    this.composer.addPass(this.outputPass);
-
-    // Build 4K Earth globe assembly
-    this.earth = buildEarthAssembly(this.sunDirection);
-    this.scene.add(this.earth.root);
-
-    // Build 3D Attack VFX Manager
-    this.vfx = new AttackVFXManager(this.scene, (attack, target) => {
-      if (this.callbacks.onImpact) this.callbacks.onImpact(attack, target);
-    });
 
     // Camera Director
     this.cameraDirector = new CameraDirector(
@@ -82,19 +95,51 @@ export class SceneManager {
       }
     );
 
-    // Raycasting for clicking/hovering historical strike pins
+    // Raycasting
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
     this.pointerDownPos = { x: 0, y: 0 };
     this._bindPointerEvents();
+    this._bindContextEvents();
 
-    // Resize handling
     this._onResize = this._handleResize.bind(this);
     window.addEventListener('resize', this._onResize);
 
     this.clock = new THREE.Clock();
     this._rafId = null;
     this._frameHook = null;
+    this._contextLost = false;
+  }
+
+  async init() {
+    const maxAnisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    this.earth = await buildEarthAssembly(this.sunDirection, {
+      isMobile: this.isMobile,
+      maxAnisotropy,
+    });
+    this.scene.add(this.earth.root);
+    // Pre-compile core globe & atmosphere shaders upfront
+    this.renderer.compile(this.scene, this.camera);
+  }
+
+  _bindContextEvents() {
+    const dom = this.renderer.domElement;
+    dom.addEventListener(
+      'webglcontextlost',
+      (e) => {
+        e.preventDefault();
+        this._contextLost = true;
+      },
+      false
+    );
+    dom.addEventListener(
+      'webglcontextrestored',
+      () => {
+        this._contextLost = false;
+        this.clock.getDelta();
+      },
+      false
+    );
   }
 
   _bindPointerEvents() {
@@ -105,22 +150,24 @@ export class SceneManager {
       this.pointerDownPos.y = e.clientY;
     });
 
-    dom.addEventListener('pointermove', (e) => {
-      const rect = dom.getBoundingClientRect();
-      this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    if (!this.isMobile) {
+      dom.addEventListener('pointermove', (e) => {
+        const rect = dom.getBoundingClientRect();
+        this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 
-      const hit = this._pickBeacon();
-      dom.style.cursor = hit ? 'pointer' : 'grab';
-      if (this.callbacks.onBeaconHover) {
-        this.callbacks.onBeaconHover(hit ? hit.attack : null, e.clientX, e.clientY);
-      }
-    });
+        const hit = this._pickBeacon();
+        dom.style.cursor = hit ? 'pointer' : 'grab';
+        if (this.callbacks.onBeaconHover) {
+          this.callbacks.onBeaconHover(hit ? hit.attack : null, e.clientX, e.clientY);
+        }
+      });
+    }
 
     dom.addEventListener('pointerup', (e) => {
       const dx = e.clientX - this.pointerDownPos.x;
       const dy = e.clientY - this.pointerDownPos.y;
-      if (Math.hypot(dx, dy) > 6) return; // Was a drag orbit, not a click
+      if (Math.hypot(dx, dy) > 8) return;
 
       const rect = dom.getBoundingClientRect();
       this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -142,7 +189,6 @@ export class SceneManager {
     const hits = this.raycaster.intersectObjects(visibleMeshes, false);
     if (!hits.length) return null;
 
-    // Ensure beacon is on the camera-facing hemisphere (not behind Earth)
     const camDir = this.camera.position.clone().normalize();
     for (const h of hits) {
       const worldPos = new THREE.Vector3();
@@ -154,9 +200,6 @@ export class SceneManager {
     return null;
   }
 
-  /**
-   * Projects active 3D city callouts to 2D viewport pixel coordinates with horizon occlusion culling.
-   */
   getProjectedCallouts() {
     const out = [];
     const camPos = this.camera.position;
@@ -166,7 +209,7 @@ export class SceneManager {
     for (const c of this.vfx.activeCallouts) {
       const surfaceNormal = c.worldPos.clone().normalize();
       const facing = surfaceNormal.dot(camDir);
-      if (facing < 0.14) continue; // Occluded behind Earth limb
+      if (facing < 0.14) continue;
 
       proj.copy(c.worldPos).project(this.camera);
       if (proj.z > 1) continue;
@@ -174,7 +217,6 @@ export class SceneManager {
       const x = (proj.x * 0.5 + 0.5) * this.width;
       const y = (-proj.y * 0.5 + 0.5) * this.height;
 
-      // Smooth fade in & fade out + horizon feathering
       const ageRatio = 1 - c.ttl / c.maxTtl;
       const fadeIn = THREE.MathUtils.smoothstep(ageRatio, 0, 0.08);
       const fadeOut = THREE.MathUtils.smoothstep(c.ttl, 0, 0.85);
@@ -200,8 +242,10 @@ export class SceneManager {
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(this.width, this.height);
-    this.composer.setSize(this.width, this.height);
-    this.bloomPass.setSize(this.width, this.height);
+    if (this.composer && this.bloomPass) {
+      this.composer.setSize(this.width, this.height);
+      this.bloomPass.setSize(this.width, this.height);
+    }
   }
 
   start(frameHook) {
@@ -210,16 +254,22 @@ export class SceneManager {
 
     const tick = () => {
       this._rafId = requestAnimationFrame(tick);
+      if (this._contextLost || document.hidden) return;
       const dt = Math.min(this.clock.getDelta(), 0.05);
 
       if (this._frameHook) {
         this._frameHook(dt);
       }
 
-      this.earth.update(dt);
+      if (this.earth) this.earth.update(dt);
       this.cameraDirector.update(dt, this.vfx);
       this.vfx.update(dt, this.camera);
-      this.composer.render();
+
+      if (this.useBloom && this.composer) {
+        this.composer.render();
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
     };
     tick();
   }
